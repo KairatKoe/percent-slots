@@ -1,0 +1,157 @@
+<!doctype html>
+<html lang="ru">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover" />
+  <title>Учёт процентов — 8 слотов</title>
+  <style>
+    body{font-family:system-ui,-apple-system,Segoe UI,Roboto,Arial; margin:0; background:#0b1220; color:#e5e7eb;}
+    header{padding:14px 16px; background:#0f172a; position:sticky; top:0; z-index:5;}
+    h1{margin:0; font-size:18px;}
+    .muted{opacity:.8; font-size:12px;}
+    .wrap{padding:14px 16px; max-width:980px; margin:0 auto;}
+    .card{background:#0f172a; border:1px solid #1f2937; border-radius:14px; padding:14px; margin-bottom:12px;}
+    .row{display:flex; gap:10px; flex-wrap:wrap; align-items:flex-end;}
+    .field{flex:1; min-width:140px;}
+    label{display:block; font-size:12px; opacity:.85; margin-bottom:6px;}
+    input,select{width:100%; padding:10px 10px; border-radius:10px; border:1px solid #1f2937; background:#0b1220; color:#e5e7eb; outline:none;}
+    input[type="number"]{appearance:textfield;}
+    .btn{padding:10px 12px; border-radius:10px; border:1px solid #334155; background:#111827; color:#e5e7eb; cursor:pointer;}
+    .btn.primary{background:#16a34a; border-color:#16a34a; color:#0b1220; font-weight:800;}
+    .btn.ghost{background:transparent;}
+    .btn.danger{background:#ef4444; border-color:#ef4444; color:#0b1220; font-weight:800;}
+    .btn.small{padding:8px 10px; font-size:13px;}
+    .slots{display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:10px;}
+    @media (max-width:720px){ .slots{grid-template-columns:1fr;} }
+    .slot{border:1px solid #1f2937; background:#0b1220; border-radius:14px; padding:12px;}
+    .slotHead{display:flex; gap:10px; align-items:center;}
+    .slotHead .name{font-weight:800; font-size:16px;}
+    .pill{margin-left:auto; border:1px solid #1f2937; border-radius:999px; padding:6px 10px; background:#0f172a;}
+    .pill b{font-size:14px;}
+    .actions{display:flex; gap:8px; flex-wrap:wrap; margin-top:10px;}
+    table{width:100%; border-collapse:collapse; font-size:14px;}
+    th,td{padding:8px; border-bottom:1px solid #1f2937; text-align:left;}
+    .kpi{display:flex; gap:12px; flex-wrap:wrap;}
+    .kpi .box{background:#0b1220; border:1px solid #1f2937; border-radius:14px; padding:10px 12px; min-width:210px;}
+    .kpi .box b{font-size:18px;}
+    dialog{border:none; border-radius:16px; padding:0; width:min(720px,96vw); background:#0f172a; color:#e5e7eb;}
+    dialog::backdrop{background:rgba(0,0,0,.55);}
+    .dlgHead{padding:14px 14px 0 14px; display:flex; align-items:center; gap:10px;}
+    .dlgHead h2{margin:0; font-size:16px;}
+    .dlgBody{padding:14px;}
+    .closeX{margin-left:auto;}
+  </style>
+</head>
+<body>
+<header>
+  <div class="row" style="align-items:center;">
+    <h1>Учёт процентов — 8 слотов</h1>
+    <button id="btnExport" class="btn small ghost">Экспорт CSV</button>
+    <button id="btnResetMonth" class="btn small">Сбросить месяц</button>
+    <button id="btnResetAll" class="btn small danger">Сбросить всё</button>
+  </div>
+  <div class="muted" id="todayLine"></div>
+</header>
+
+<div class="wrap">
+  <div class="card">
+    <div class="kpi">
+      <div class="box">
+        <div class="muted">Общий приход (за всё время)</div>
+        <b id="kpiAllIncome">0</b>
+      </div>
+      <div class="box">
+        <div class="muted">Общий приход (за месяц)</div>
+        <b id="kpiMonthIncome">0</b>
+      </div>
+      <div class="box">
+        <div class="muted">Хозяин (за всё время)</div>
+        <b id="kpiOwnerAll">0</b>
+      </div>
+      <div class="box">
+        <div class="muted">Хозяин (за месяц)</div>
+        <b id="kpiOwnerMonth">0</b>
+      </div>
+    </div>
+    <div class="muted" style="margin-top:10px;">
+      Вводишь сумму в любом слоте → доля слота по % добавляется ему, остаток автоматически идёт в слот хозяина.
+      Дата берётся с телефона.
+    </div>
+  </div>
+
+  <div class="card">
+    <div class="row">
+      <div class="field" style="min-width:220px;">
+        <label>Месяц отчёта</label>
+        <input id="monthPicker" type="month" />
+      </div>
+      <div class="field">
+        <label>Быстрый поиск по имени</label>
+        <input id="searchName" placeholder="например: Жаркын" />
+      </div>
+      <button id="btnOpenTotals" class="btn">Показать таблицу итогов</button>
+    </div>
+  </div>
+
+  <div class="card">
+    <h3 style="margin:0 0 10px 0; font-size:16px;">Слоты</h3>
+    <div id="slots" class="slots"></div>
+  </div>
+
+  <div class="card">
+    <h3 style="margin:0 0 10px 0; font-size:16px;">История операций (за сегодня)</h3>
+    <div id="todayLog"></div>
+  </div>
+</div>
+
+<dialog id="dlgSlot">
+  <div class="dlgHead">
+    <h2 id="dlgTitle">Слот</h2>
+    <button class="btn small ghost closeX" id="btnCloseDlg">Закрыть</button>
+  </div>
+  <div class="dlgBody">
+    <div class="row">
+      <div class="field">
+        <label>Имя слота</label>
+        <input id="dlgName" />
+      </div>
+      <div class="field" style="max-width:180px;">
+        <label>Процент (%)</label>
+        <input id="dlgPct" type="number" min="0" max="100" step="1" />
+      </div>
+    </div>
+
+    <div class="row" style="margin-top:8px;">
+      <div class="field">
+        <label>Внести сумму прихода</label>
+        <input id="dlgAmount" type="number" min="0" step="0.01" placeholder="например 1000" />
+      </div>
+      <div class="field">
+        <label>Примечание (необязательно)</label>
+        <input id="dlgNote" placeholder="смена/заказ/точка" />
+      </div>
+      <button id="btnAddIncome" class="btn primary">Добавить</button>
+    </div>
+
+    <div class="muted" id="dlgCalc" style="margin-top:10px;"></div>
+
+    <div class="actions">
+      <button id="btnSaveSlot" class="btn">Сохранить имя/%</button>
+    </div>
+  </div>
+</dialog>
+
+<dialog id="dlgTotals">
+  <div class="dlgHead">
+    <h2>Таблица итогов</h2>
+    <button class="btn small ghost closeX" id="btnCloseTotals">Закрыть</button>
+  </div>
+  <div class="dlgBody">
+    <div class="muted" id="totalsHint"></div>
+    <div id="totalsTable" style="margin-top:10px;"></div>
+  </div>
+</dialog>
+
+<script src="app.js"></script>
+</body>
+</html>

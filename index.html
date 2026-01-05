@@ -20,6 +20,7 @@
     .btn.primary{background:#16a34a; border-color:#16a34a; color:#0b1220; font-weight:800;}
     .btn.ghost{background:transparent;}
     .btn.danger{background:#ef4444; border-color:#ef4444; color:#0b1220; font-weight:800;}
+    .btn.warn{background:#f59e0b; border-color:#f59e0b; color:#0b1220; font-weight:800;}
     .btn.small{padding:8px 10px; font-size:13px;}
     .slots{display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:10px;}
     @media (max-width:720px){ .slots{grid-template-columns:1fr;} }
@@ -40,12 +41,17 @@
     .dlgHead h2{margin:0; font-size:16px;}
     .dlgBody{padding:14px;}
     .closeX{margin-left:auto;}
+    .hr{height:1px; background:#1f2937; margin:12px 0;}
   </style>
 </head>
 <body>
 <header>
   <div class="row" style="align-items:center;">
     <h1>Учёт процентов — 8 слотов</h1>
+
+    <button id="btnUndoLast" class="btn small warn">⟲ Отменить последнее</button>
+    <button id="btnRedoLast" class="btn small">↩ Вернуть</button>
+
     <button id="btnExport" class="btn small ghost">Экспорт CSV</button>
     <button id="btnResetMonth" class="btn small">Сбросить месяц</button>
     <button id="btnResetAll" class="btn small danger">Сбросить всё</button>
@@ -75,7 +81,7 @@
     </div>
     <div class="muted" style="margin-top:10px;">
       Вводишь сумму в любом слоте → доля слота по % добавляется ему, остаток автоматически идёт в слот хозяина.
-      Дата берётся с телефона.
+      Дата берётся с телефона. Удаление — безопасное (можно вернуть).
     </div>
   </div>
 
@@ -135,8 +141,15 @@
 
     <div class="muted" id="dlgCalc" style="margin-top:10px;"></div>
 
+    <div class="hr"></div>
+
     <div class="actions">
       <button id="btnSaveSlot" class="btn">Сохранить имя/%</button>
+      <button id="btnDeleteLastSlotOp" class="btn danger">🗑 Удалить последнюю операцию этого слота</button>
+    </div>
+
+    <div class="muted" style="margin-top:8px;">
+      Если удалил случайно — нажми сверху «↩ Вернуть».
     </div>
   </div>
 </dialog>

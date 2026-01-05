@@ -1,3 +1,4 @@
+// app.js
 const STORAGE_KEY = "percent_slots_v2";
 
 const OWNER_SLOT_ID = 7; // 0..6 работники, 7 хозяин
@@ -38,25 +39,41 @@ function loadState(){
   if(!raw){
     return {
       slots: DEFAULT_SLOTS.map(s=>({...s})),
-      // логи операций: {at, dateKey, monthKey, slotId, slotName, pct, income, slotGet, ownerGet, note}
+      // ops: {at, dateKey, monthKey, slotId, slotName, pct, income, slotGet, ownerGet, note, deleted?}
       ops: [],
+      // стек удалений (для "Вернуть")
+      deletedStack: [],
     };
   }
-  try { return JSON.parse(raw); }
-  catch { localStorage.removeItem(STORAGE_KEY); return loadState(); }
+  try {
+    const st = JSON.parse(raw);
+
+    // миграция на случай старой версии
+    if(!Array.isArray(st.slots)) st.slots = DEFAULT_SLOTS.map(s=>({...s}));
+    if(!Array.isArray(st.ops)) st.ops = [];
+    if(!Array.isArray(st.deletedStack)) st.deletedStack = [];
+
+    // гарантируем поля
+    st.ops = st.ops.map(o => ({ deleted:false, ...o }));
+    return st;
+  } catch {
+    localStorage.removeItem(STORAGE_KEY);
+    return loadState();
+  }
 }
 function saveState(){ localStorage.setItem(STORAGE_KEY, JSON.stringify(state)); }
 
 function getSlotById(id){ return state.slots.find(s=>s.id===id); }
 
 function calcTotals(filterMonth=null){
-  // returns { incomeAll, bySlotAll{}, ownerAll, incomeMonth, bySlotMonth{}, ownerMonth }
   const bySlotAll = {};
   const bySlotMonth = {};
   let incomeAll=0, incomeMonth=0;
   let ownerAll=0, ownerMonth=0;
 
   for(const op of state.ops){
+    if(op.deleted) continue;
+
     incomeAll += op.income || 0;
     bySlotAll[op.slotId] = (bySlotAll[op.slotId]||0) + (op.slotGet||0);
     ownerAll += op.ownerGet || 0;
@@ -91,19 +108,21 @@ function renderKPIs(){
 
   $("kpiAllIncome").textContent = fmt(t.incomeAll);
   $("kpiMonthIncome").textContent = fmt(t.incomeMonth);
-
-  // хозяин — это накопленный остаток (ownerGet), а также его собственный слот может получать pct-долю (если вдруг pct>0)
-  // Но по ТЗ остаток всегда идёт хозяину. Мы показываем именно остаток.
   $("kpiOwnerAll").textContent = fmt(t.ownerAll);
   $("kpiOwnerMonth").textContent = fmt(t.ownerMonth);
 
-  $("todayLine").textContent = `Дата на устройстве: ${todayKey()} (месяц: ${m}). Всё сохраняется в телефоне автоматически.`;
+  $("todayLine").textContent =
+    `Дата на устройстве: ${todayKey()} (месяц: ${m}). Всё сохраняется в телефоне автоматически.`;
+
+  // кнопка "Вернуть" активна, если есть что возвращать
+  const canRedo = state.deletedStack && state.deletedStack.length > 0;
+  $("btnRedoLast").disabled = !canRedo;
+  $("btnRedoLast").style.opacity = canRedo ? "1" : "0.6";
 }
 
 function slotCardHTML(slot, totalsMonth, totalsAll){
   const mGet = totalsMonth.bySlotMonth[slot.id] || 0;
   const aGet = totalsAll.bySlotAll[slot.id] || 0;
-
   const isOwner = slot.id === OWNER_SLOT_ID;
 
   return `
@@ -130,7 +149,6 @@ function renderSlots(){
   const totalsAll = calcTotals(null);
 
   const q = ($("searchName").value || "").trim().toLowerCase();
-
   const root = $("slots");
   root.innerHTML = "";
 
@@ -149,7 +167,10 @@ function renderSlots(){
 
 function renderTodayLog(){
   const tk = todayKey();
-  const todays = state.ops.filter(o=>o.dateKey===tk).slice().reverse();
+  const todays = state.ops
+    .filter(o=>o.dateKey===tk && !o.deleted)
+    .slice()
+    .reverse();
 
   if(todays.length===0){
     $("todayLog").innerHTML = `<div class="muted">Сегодня операций пока нет.</div>`;
@@ -198,7 +219,6 @@ function openSlotDialog(slotId){
   $("dlgAmount").value = "";
   $("dlgNote").value = "";
 
-  // хозяину процент не нужен (чтобы не путались)
   const isOwner = slotId === OWNER_SLOT_ID;
   $("dlgPct").disabled = isOwner;
   $("dlgPct").style.opacity = isOwner ? "0.6" : "1";
@@ -289,17 +309,15 @@ function addIncome(){
   let ownerGet = 0;
 
   if(dlgSlotId === OWNER_SLOT_ID){
-    // хозяин: весь приход хозяину
     pct = 0;
     slotGet = money(amount);
-    ownerGet = 0; // чтобы не удваивать (остаток и так у хозяина)
+    ownerGet = 0; // не удваиваем хозяина
   } else {
     pct = clampPct(Number($("dlgPct").value));
     slotGet = money(amount * pct / 100);
     ownerGet = money(amount - slotGet);
   }
 
-  // пишем операцию
   state.ops.push({
     at: nowStamp(),
     dateKey: tk,
@@ -311,6 +329,7 @@ function addIncome(){
     slotGet,
     ownerGet,
     note,
+    deleted: false,
   });
 
   saveState();
@@ -323,13 +342,108 @@ function addIncome(){
   alert("✅ Добавлено.");
 }
 
+function findLastNonDeletedOpIndex(filterFn){
+  for(let i=state.ops.length-1;i>=0;i--){
+    const op = state.ops[i];
+    if(op.deleted) continue;
+    if(filterFn(op)) return i;
+  }
+  return -1;
+}
+
+function softDeleteOpAtIndex(idx){
+  if(idx < 0 || idx >= state.ops.length) return false;
+  const op = state.ops[idx];
+  if(!op || op.deleted) return false;
+
+  op.deleted = true;
+  // кладём в стек для "Вернуть"
+  state.deletedStack.push({ idx, opSnapshot: { ...op } });
+  // ограничим стек, чтобы не раздувать
+  if(state.deletedStack.length > 200) state.deletedStack.shift();
+
+  return true;
+}
+
+function undoLastGlobal(){
+  const idx = findLastNonDeletedOpIndex(() => true);
+  if(idx === -1){
+    alert("Нет операций для отмены.");
+    return;
+  }
+
+  const op = state.ops[idx];
+  const ok = confirm(
+    `Отменить последнюю операцию?\n\n` +
+    `${op.slotName}: приход ${fmt(op.income)}\n` +
+    `Слот получил ${fmt(op.slotGet)}, хозяину ${fmt(op.ownerGet)}\n\n` +
+    `Операцию можно будет вернуть кнопкой «Вернуть».`
+  );
+  if(!ok) return;
+
+  softDeleteOpAtIndex(idx);
+  saveState();
+  render();
+  alert("✅ Последняя операция отменена.");
+}
+
+function deleteLastForCurrentSlot(){
+  if(dlgSlotId===null) return;
+  const slot = getSlotById(dlgSlotId);
+  if(!slot) return;
+
+  const idx = findLastNonDeletedOpIndex((op) => op.slotId === dlgSlotId);
+  if(idx === -1){
+    alert("У этого слота нет операций для удаления.");
+    return;
+  }
+
+  const op = state.ops[idx];
+  const ok = confirm(
+    `Удалить последнюю операцию этого слота?\n\n` +
+    `${op.slotName}: приход ${fmt(op.income)}\n` +
+    `Слот получил ${fmt(op.slotGet)}, хозяину ${fmt(op.ownerGet)}\n\n` +
+    `Операцию можно будет вернуть кнопкой «Вернуть» сверху.`
+  );
+  if(!ok) return;
+
+  softDeleteOpAtIndex(idx);
+  saveState();
+  render();
+  alert("✅ Операция удалена (можно вернуть).");
+}
+
+function redoLastDeleted(){
+  const stack = state.deletedStack || [];
+  if(stack.length === 0){
+    alert("Нечего возвращать.");
+    return;
+  }
+
+  const last = stack.pop();
+  const idx = last.idx;
+
+  // если индекс не существует (теоретически), просто "оживим" по поиску
+  if(idx >= 0 && idx < state.ops.length){
+    state.ops[idx].deleted = false;
+  } else {
+    // fallback: добавим обратно
+    const restored = { ...last.opSnapshot, deleted:false };
+    state.ops.push(restored);
+  }
+
+  saveState();
+  render();
+  alert("✅ Операция возвращена.");
+}
+
 function openTotalsDialog(){
   ensureMonthPickerDefault();
   const m = $("monthPicker").value || monthKey();
   const tM = calcTotals(m);
   const tA = calcTotals(null);
 
-  $("totalsHint").textContent = `Показаны итоги по слотам: за месяц (${m}) и за всё время.`;
+  $("totalsHint").textContent = `Показаны итоги по слотам: за месяц (${m}) и за всё время. Удалённые операции не учитываются.`;
 
   const rows = [];
   for(const s of state.slots){
@@ -337,8 +451,6 @@ function openTotalsDialog(){
     const aGet = tA.bySlotAll[s.id] || 0;
     rows.push({ name:s.name, pct: s.id===OWNER_SLOT_ID ? "—" : String(s.pct), month:mGet, all:aGet });
   }
-
-  // добавим отдельной строкой "Хозяин (остаток)"
   rows.push({ name:"Хозяин — остаток", pct:"—", month:tM.ownerMonth, all:tA.ownerAll });
 
   const table = document.createElement("table");
@@ -361,7 +473,6 @@ function openTotalsDialog(){
     tb.appendChild(tr);
   }
 
-  // итоги прихода
   const trSum = document.createElement("tr");
   trSum.innerHTML = `
     <td><b>ОБЩИЙ ПРИХОД</b></td>
@@ -380,12 +491,12 @@ function openTotalsDialog(){
 function closeTotalsDialog(){ $("dlgTotals").close(); }
 
 function exportCSV(){
-  // выгружаем все операции
   const header = ["date","time","slot","pct","income","slot_get","owner_get","note"].join(",");
   const lines = [header];
 
   for(const x of state.ops){
-    // at: "dd.mm.yyyy, hh:mm:ss" (в ru-RU) — возьмём time отдельно как есть
+    if(x.deleted) continue;
+
     const parts = String(x.at).split(",").map(s=>s.trim());
     const time = parts[1] || "";
     lines.push([
@@ -417,10 +528,29 @@ function resetMonth(){
   ensureMonthPickerDefault();
   const m = $("monthPicker").value || monthKey();
   if(!confirm(`Сбросить данные только за месяц ${m}?`)) return;
-  state.ops = state.ops.filter(o=>o.monthKey !== m);
+
+  // мягко “удалим” всё за месяц, чтобы тоже можно было вернуть (если надо)
+  const idxs = [];
+  for(let i=0;i<state.ops.length;i++){
+    const op = state.ops[i];
+    if(op.deleted) continue;
+    if(op.monthKey === m) idxs.push(i);
+  }
+  if(idxs.length === 0){
+    alert("За этот месяц нет операций.");
+    return;
+  }
+  const ok = confirm(`Найдено ${idxs.length} операций за месяц ${m}. Удалить их? (Можно вернуть только по одной кнопкой «Вернуть».)`);
+  if(!ok) return;
+
+  for(const idx of idxs){
+    // Важно: индексы не меняются, потому что мы не удаляем из массива
+    softDeleteOpAtIndex(idx);
+  }
+
   saveState();
   render();
-  alert("✅ Месяц очищен.");
+  alert("✅ Месяц очищен (операции скрыты).");
 }
 
 function resetAll(){
@@ -454,9 +584,13 @@ $("btnExport").addEventListener("click", exportCSV);
 $("btnResetMonth").addEventListener("click", resetMonth);
 $("btnResetAll").addEventListener("click", resetAll);
 
+$("btnUndoLast").addEventListener("click", undoLastGlobal);
+$("btnRedoLast").addEventListener("click", redoLastDeleted);
+
 $("btnCloseDlg").addEventListener("click", closeSlotDialog);
 $("btnSaveSlot").addEventListener("click", saveSlotSettings);
 $("btnAddIncome").addEventListener("click", addIncome);
+$("btnDeleteLastSlotOp").addEventListener("click", deleteLastForCurrentSlot);
 
 $("dlgAmount").addEventListener("input", updateDlgCalc);
 $("dlgPct").addEventListener("input", updateDlgCalc);
